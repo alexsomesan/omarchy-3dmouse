@@ -92,7 +92,7 @@ Panel {
 
     Label {
       id: name
-      width: parent.width * 0.38
+      width: parent.width * 0.44   // fits "Tilt forward/back" at 340 px
       anchors.verticalCenter: parent.verticalCenter
       text: row.label
       opacity: row.editable ? 1 : 0.5

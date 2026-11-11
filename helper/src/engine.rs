@@ -120,7 +120,6 @@ pub struct Engine<D: Daemon, B: Bridge, C: Clock> {
     save_at: Option<Instant>,
     /// spacenavd has live changes that `CFG_SAVE` hasn't written yet.
     daemon_dirty: bool,
-    watching: bool,
     poll_at: Option<Instant>,
     events_at: Option<Instant>,
     last_sent: Option<State>,
@@ -148,7 +147,6 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
             flush_at: None,
             save_at: None,
             daemon_dirty: false,
-            watching: false,
             poll_at: None,
             events_at: None,
             last_sent: None,
@@ -219,7 +217,6 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
     }
 
     fn watch(&mut self, on: bool) {
-        self.watching = on;
         if !on {
             self.poll_at = None;
             return;
@@ -431,6 +428,23 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
                 self.send_state();
             }
         }
+    }
+
+    /// Before exiting (stdin EOF, SIGTERM): send pending writes, the last
+    /// Onshape value, and run a pending save. The caller caps this at 1 s.
+    pub fn shutdown(&mut self) {
+        self.flush();
+        self.post_onshape();
+        if self.save_at.is_some() {
+            self.save();
+        }
+    }
+
+    /// The CLI's `set`: apply what is pending and save, without waiting.
+    pub fn apply_now(&mut self) {
+        self.flush();
+        self.post_onshape();
+        self.save();
     }
 
     /// Messages produced since the last call, oldest first.

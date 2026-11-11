@@ -741,3 +741,56 @@ fn commit_after_an_onshape_only_drag_still_says_saved() {
     assert_eq!(saves(&ops), 0, "no CFG_SAVE for Onshape: {ops:?}");
     assert_eq!(saved(&h.drain()), 1);
 }
+
+// ---- shutdown and one-shot use (spec §4.1, §4.7) ----
+
+#[test]
+fn shutdown_flushes_pending_writes_and_runs_a_pending_save() {
+    let mut h = Harness::new();
+    h.set(Motion::Twist, 2.5);
+    h.send(Command::Commit);
+    h.at(50);
+    h.set(Motion::Onshape, 0.7);
+    h.at(60);
+    h.set(Motion::Onshape, 0.8); // still inside the 120 ms gap
+    h.ops();
+    h.engine.shutdown();
+    let ops = h.ops();
+    assert_eq!(set_axes(&ops).last().unwrap()[4], 2.5, "{ops:?}");
+    assert_eq!(posts(&ops), vec![0.8]);
+    let save = ops.iter().position(|o| *o == Op::Save).expect("saved");
+    assert_eq!(ops[save + 1], Op::Restore);
+}
+
+#[test]
+fn shutdown_without_a_commit_flushes_but_does_not_save() {
+    let mut h = Harness::new();
+    h.set(Motion::Twist, 2.5);
+    h.ops();
+    h.engine.shutdown();
+    let ops = h.ops();
+    assert_eq!(set_axes(&ops).len(), 1);
+    assert_eq!(saves(&ops), 0);
+}
+
+#[test]
+fn shutdown_with_nothing_pending_sends_nothing() {
+    let mut h = Harness::new();
+    h.ops();
+    h.engine.shutdown();
+    assert_eq!(h.ops(), vec![]);
+}
+
+#[test]
+fn apply_now_writes_and_saves_without_waiting() {
+    let mut h = Harness::new();
+    h.set(Motion::PanLR, 0.8);
+    h.ops();
+    h.drain();
+    h.engine.apply_now();
+    h.collect();
+    let ops = h.ops();
+    assert_eq!(set_axes(&ops).len(), 1);
+    assert_eq!(saves(&ops), 1);
+    assert_eq!(h.drain().last(), Some(&Message::Saved));
+}

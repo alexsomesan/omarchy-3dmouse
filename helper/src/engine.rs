@@ -16,6 +16,12 @@ const STALE_AFTER: Duration = Duration::from_secs(2);
 const NUDGED_ONE: f32 = 1.0001;
 /// `commit` saves after this long without another commit (spec §4.3).
 const SAVE_DELAY: Duration = Duration::from_secs(1);
+/// While the panel is open, spacenavd and the bridge are re-read this often.
+const POLL_EVERY: Duration = Duration::from_secs(2);
+/// How often the spacenavd socket is drained for `CFG`/`DEV` events and EOF.
+/// It costs no requests: spacenavd logs nothing for it. (Two threads and no
+/// async runtime means the main loop has to look; spec §4.1.)
+const EVENTS_EVERY: Duration = Duration::from_millis(250);
 
 /// Where "now" comes from.
 pub trait Clock {
@@ -109,6 +115,10 @@ pub struct Engine<D: Daemon, B: Bridge, C: Clock> {
     save_at: Option<Instant>,
     /// spacenavd has live changes that `CFG_SAVE` hasn't written yet.
     daemon_dirty: bool,
+    watching: bool,
+    poll_at: Option<Instant>,
+    events_at: Option<Instant>,
+    last_sent: Option<State>,
     out: Vec<Message>,
 }
 
@@ -127,6 +137,10 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
             flush_at: None,
             save_at: None,
             daemon_dirty: false,
+            watching: false,
+            poll_at: None,
+            events_at: None,
+            last_sent: None,
             out: Vec::new(),
         }
     }
@@ -144,7 +158,9 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
             Command::Set { motion, value } => self.set(motion, value),
             Command::Commit => self.save_at = Some(self.clock.now() + SAVE_DELAY),
             Command::Reset => self.reset(),
-            _ => {}
+            Command::Watch { on } => self.watch(on),
+            Command::Get => self.get(),
+            Command::Ping { id } => self.out.push(Message::Pong { id }),
         }
     }
 
@@ -157,11 +173,78 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
         if self.save_at.is_some_and(|t| t <= now) {
             self.save();
         }
+        if self.events_at.is_some_and(|t| t <= now) {
+            self.check_events();
+        }
+        if self.poll_at.is_some_and(|t| t <= now) {
+            self.poll();
+        }
     }
 
     /// When `tick` next has something to do.
     pub fn next_deadline(&self) -> Option<Instant> {
-        [self.flush_at, self.save_at].into_iter().flatten().min()
+        [self.flush_at, self.save_at, self.events_at, self.poll_at]
+            .into_iter().flatten().min()
+    }
+
+    fn watch(&mut self, on: bool) {
+        self.watching = on;
+        if !on {
+            self.poll_at = None;
+            return;
+        }
+        self.poll_at = Some(self.clock.now() + POLL_EVERY);
+        if self.is_up() {
+            let result = self.refresh_snapshot();
+            self.after_request(result);
+        }
+        self.onshape = self.bridge.read();
+        self.send_state();
+    }
+
+    fn get(&mut self) {
+        if self.is_up() {
+            let result = self.read_all().map(|link| self.link = link);
+            self.after_request(result);
+        }
+        self.onshape = self.bridge.read();
+        self.send_state();
+    }
+
+    /// The 2 s poll while the panel is open; quiet unless something changed,
+    /// and skipped while a write or save is pending so sliders don't jump.
+    fn poll(&mut self) {
+        self.poll_at = Some(self.clock.now() + POLL_EVERY);
+        if self.flush_at.is_some() || self.save_at.is_some() {
+            return;
+        }
+        if self.is_up() {
+            let result = self.refresh_snapshot();
+            self.after_request(result);
+        }
+        self.onshape = self.bridge.read();
+        self.send_state_if_changed();
+    }
+
+    /// Drains `CFG`/`DEV` events (and notices EOF) without any request.
+    fn check_events(&mut self) {
+        self.events_at = Some(self.clock.now() + EVENTS_EVERY);
+        let result = (|| {
+            let events = self.daemon.events()?;
+            if events.contains(&DaemonEvent::Device) {
+                let link = self.read_all()?;
+                self.link = link;
+            } else if events.contains(&DaemonEvent::Config) {
+                self.refresh_snapshot()?;
+            }
+            Ok(())
+        })();
+        self.after_request(result);
+        self.send_state_if_changed();
+    }
+
+    fn is_up(&self) -> bool {
+        matches!(self.link, Link::Up { .. })
     }
 
     fn set(&mut self, motion: Motion, value: f64) {
@@ -287,6 +370,7 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
             Err(DaemonError::Lost(msg)) => {
                 eprintln!("spacenavd connection lost: {msg}");
                 self.daemon.disconnect();
+                self.events_at = None;
                 self.link = Link::Down(DaemonStatus::NotRunning);
                 self.send_state();
             }
@@ -299,6 +383,7 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
     }
 
     fn connect(&mut self) {
+        self.events_at = Some(self.clock.now() + EVENTS_EVERY);
         self.link = match self.daemon.connect() {
             Err(status) => Link::Down(status),
             Ok(()) => match self.read_all() {
@@ -333,6 +418,13 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
 
     fn send_state(&mut self) {
         let state = self.state();
+        self.last_sent = Some(state.clone());
         self.out.push(Message::State(state));
+    }
+
+    fn send_state_if_changed(&mut self) {
+        if self.last_sent.as_ref() != Some(&self.state()) {
+            self.send_state();
+        }
     }
 }

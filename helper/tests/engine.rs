@@ -473,3 +473,131 @@ fn reset_leaves_onshape_alone() {
     h.send(Command::Reset);
     assert!(!h.ops().iter().any(|o| matches!(o, Op::Post(_))));
 }
+
+// ---- polling, events, get, ping (spec §4.3, §3.3) ----
+
+fn reads(ops: &[Op]) -> usize {
+    count(ops, |o| *o == Op::Read)
+}
+
+fn gets(ops: &[Op]) -> usize {
+    count(ops, |o| *o == Op::Get)
+}
+
+#[test]
+fn nothing_is_requested_while_the_panel_is_closed() {
+    let mut h = Harness::new();
+    h.ops();
+    h.at(20_000);
+    assert_eq!(h.ops(), vec![]);
+}
+
+#[test]
+fn watching_re_reads_at_once_then_every_2_s() {
+    let mut h = Harness::new();
+    h.ops();
+    h.drain();
+    h.send(Command::Watch { on: true });
+    let ops = h.ops();
+    assert_eq!((reads(&ops), gets(&ops)), (1, 1), "{ops:?}");
+    assert_eq!(Harness::states(&h.drain()).len(), 1);
+    h.at(1999);
+    assert_eq!(h.ops(), vec![]);
+    h.at(2000);
+    let ops = h.ops();
+    assert_eq!((reads(&ops), gets(&ops)), (1, 1), "{ops:?}");
+    h.at(6000);
+    assert_eq!(reads(&h.ops()), 2);
+    // Nothing changed, so polling sent no state.
+    assert!(Harness::states(&h.drain()).is_empty());
+    h.send(Command::Watch { on: false });
+    h.ops();
+    h.at(20_000);
+    assert_eq!(h.ops(), vec![]);
+}
+
+#[test]
+fn a_poll_that_finds_a_change_sends_state() {
+    let mut h = Harness::new();
+    h.send(Command::Watch { on: true });
+    h.drain();
+    h.world.borrow_mut().axes[0] = 0.8; // omarchy-3dmouse set panLR 0.8
+    h.world.borrow_mut().onshape.value = Some(0.3); // the overlay moved
+    h.at(2000);
+    let s = Harness::states(&h.drain());
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].values.unwrap().pan_lr, 0.8);
+    assert_eq!(s[0].onshape.value, Some(0.3));
+}
+
+#[test]
+fn polling_skips_while_a_write_or_save_is_pending() {
+    let mut h = Harness::new();
+    h.send(Command::Watch { on: true });
+    h.at(1950);
+    h.set(Motion::Twist, 2.0); // flush at 2050
+    h.send(Command::Commit); // save at 2950
+    h.ops();
+    h.at(2949);
+    assert_eq!(gets(&h.ops()), 0, "no poll mid-drag");
+    h.at(3000);
+    h.ops();
+    h.at(4000);
+    assert_eq!(gets(&h.ops()), 1, "polling resumes");
+}
+
+#[test]
+fn a_config_event_re_reads_even_with_the_panel_closed() {
+    let mut h = Harness::new();
+    h.drain();
+    h.ops();
+    {
+        let mut w = h.world.borrow_mut();
+        w.overall = 1.5; // the device's own sensitivity button
+        w.events.push(DaemonEvent::Config);
+    }
+    h.at(300);
+    assert_eq!(reads(&h.ops()), 1);
+    assert_eq!(Harness::states(&h.drain())[0].values.unwrap().overall, 1.5);
+}
+
+#[test]
+fn device_events_re_query_the_device_name() {
+    let mut h = Harness::new();
+    h.drain();
+    {
+        let mut w = h.world.borrow_mut();
+        w.device = None;
+        w.events.push(DaemonEvent::Device);
+    }
+    h.at(300);
+    let s = Harness::states(&h.drain());
+    assert_eq!(s[0].daemon, DaemonStatus::NoDevice);
+    {
+        let mut w = h.world.borrow_mut();
+        w.device = Some("3Dconnexion SpaceNavigator".into());
+        w.events.push(DaemonEvent::Device);
+    }
+    h.at(600);
+    assert_eq!(Harness::states(&h.drain())[0].daemon, DaemonStatus::Ok);
+}
+
+#[test]
+fn get_re_reads_everything_and_always_answers_with_state() {
+    let mut h = Harness::new();
+    h.ops();
+    h.drain();
+    h.send(Command::Get);
+    let ops = h.ops();
+    assert_eq!((reads(&ops), gets(&ops)), (1, 1), "{ops:?}");
+    assert!(ops.contains(&Op::DeviceName));
+    assert_eq!(Harness::states(&h.drain()).len(), 1);
+}
+
+#[test]
+fn ping_is_answered_with_pong() {
+    let mut h = Harness::new();
+    h.drain();
+    h.send(Command::Ping { id: 17 });
+    assert_eq!(h.drain(), vec![Message::Pong { id: 17 }]);
+}

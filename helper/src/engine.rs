@@ -14,6 +14,8 @@ const FLUSH_DELAY: Duration = Duration::from_millis(100);
 const STALE_AFTER: Duration = Duration::from_secs(2);
 /// Sent instead of a per-axis 1.0, which `CFG_SAVE` handles wrongly (§4.4).
 const NUDGED_ONE: f32 = 1.0001;
+/// `commit` saves after this long without another commit (spec §4.3).
+const SAVE_DELAY: Duration = Duration::from_secs(1);
 
 /// Where "now" comes from.
 pub trait Clock {
@@ -104,6 +106,9 @@ pub struct Engine<D: Daemon, B: Bridge, C: Clock> {
     pending_overall: Option<f64>,
     pending_axes: Vec<(Motion, f64)>,
     flush_at: Option<Instant>,
+    save_at: Option<Instant>,
+    /// spacenavd has live changes that `CFG_SAVE` hasn't written yet.
+    daemon_dirty: bool,
     out: Vec<Message>,
 }
 
@@ -120,6 +125,8 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
             pending_overall: None,
             pending_axes: Vec::new(),
             flush_at: None,
+            save_at: None,
+            daemon_dirty: false,
             out: Vec::new(),
         }
     }
@@ -135,6 +142,8 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
     pub fn handle(&mut self, cmd: Command) {
         match cmd {
             Command::Set { motion, value } => self.set(motion, value),
+            Command::Commit => self.save_at = Some(self.clock.now() + SAVE_DELAY),
+            Command::Reset => self.reset(),
             _ => {}
         }
     }
@@ -145,11 +154,14 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
         if self.flush_at.is_some_and(|t| t <= now) {
             self.flush();
         }
+        if self.save_at.is_some_and(|t| t <= now) {
+            self.save();
+        }
     }
 
     /// When `tick` next has something to do.
     pub fn next_deadline(&self) -> Option<Instant> {
-        [self.flush_at].into_iter().flatten().min()
+        [self.flush_at, self.save_at].into_iter().flatten().min()
     }
 
     fn set(&mut self, motion: Motion, value: f64) {
@@ -204,9 +216,58 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
             });
             self.daemon.set_axes(all)?;
         }
+        self.daemon_dirty = true;
         self.refresh_snapshot()?;
         self.send_state();
         Ok(())
+    }
+
+    /// The debounced save: pending writes first, then `CFG_SAVE` +
+    /// `CFG_RESTORE`, then `saved`.
+    fn save(&mut self) {
+        self.save_at = None;
+        self.flush();
+        if !self.daemon_dirty || !matches!(self.link, Link::Up { .. }) {
+            return;
+        }
+        let result = self.save_daemon();
+        if result.is_ok() {
+            self.out.push(Message::Saved);
+        }
+        self.after_request(result);
+    }
+
+    /// `CFG_SAVE`, then at once `CFG_RESTORE`, so spacenavd re-reads the file
+    /// it wrote (avoids its stale-line and line-buffer bugs, spec §4.4).
+    fn save_daemon(&mut self) -> Result<(), DaemonError> {
+        self.daemon.save()?;
+        self.daemon_dirty = false;
+        self.daemon.restore()?;
+        self.refresh_snapshot()?;
+        self.send_state();
+        Ok(())
+    }
+
+    /// Speeds back to 1.0 with SCFG requests and an immediate save. Never
+    /// `CFG_RESET`: that resets everything, not just speed (spec §4.2).
+    fn reset(&mut self) {
+        self.pending_overall = None;
+        self.pending_axes.clear();
+        self.flush_at = None;
+        self.save_at = None;
+        if !matches!(self.link, Link::Up { .. }) {
+            return;
+        }
+        let result = (|| {
+            self.daemon.set_overall(1.0)?;
+            self.daemon.set_axes([NUDGED_ONE; 6])?;
+            self.daemon_dirty = true;
+            self.save_daemon()
+        })();
+        if result.is_ok() {
+            self.out.push(Message::Saved);
+        }
+        self.after_request(result);
     }
 
     fn refresh_snapshot(&mut self) -> Result<(), DaemonError> {

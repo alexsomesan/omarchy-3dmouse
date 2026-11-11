@@ -366,3 +366,110 @@ fn a_stale_cache_is_re_read_before_writing_all_six() {
     assert_eq!(ops[0], Op::Read, "{ops:?}");
     assert_eq!(set_axes(&ops)[0][0], 0.8);
 }
+
+// ---- save and reset (spec §4.3, §4.4) ----
+
+fn saves(ops: &[Op]) -> usize {
+    count(ops, |o| *o == Op::Save)
+}
+
+fn saved(msgs: &[Message]) -> usize {
+    msgs.iter().filter(|m| **m == Message::Saved).count()
+}
+
+#[test]
+fn commit_saves_once_a_second_later_then_reports_saved() {
+    let mut h = Harness::new();
+    h.set(Motion::Twist, 2.5);
+    h.send(Command::Commit);
+    h.ops();
+    h.drain();
+    h.at(999);
+    assert_eq!(saves(&h.ops()), 0);
+    assert_eq!(saved(&h.drain()), 0);
+    h.at(1000);
+    let ops = h.ops();
+    let save = ops.iter().position(|o| *o == Op::Save).expect("saved");
+    assert_eq!(ops[save + 1], Op::Restore, "CFG_RESTORE right after CFG_SAVE: {ops:?}");
+    assert_eq!(saves(&ops), 1);
+    let out = h.drain();
+    assert_eq!(saved(&out), 1);
+    assert_eq!(out.last(), Some(&Message::Saved));
+}
+
+#[test]
+fn a_second_commit_re_arms_the_save_timer() {
+    let mut h = Harness::new();
+    h.set(Motion::Twist, 2.5);
+    h.send(Command::Commit);
+    h.at(600);
+    h.set(Motion::Twist, 2.0);
+    h.send(Command::Commit);
+    h.ops();
+    h.at(1599);
+    assert_eq!(saves(&h.ops()), 0);
+    h.at(1600);
+    assert_eq!(saves(&h.ops()), 1);
+}
+
+#[test]
+fn a_save_flushes_pending_writes_first() {
+    let mut h = Harness::new();
+    h.ops();
+    h.send(Command::Commit);
+    h.at(950);
+    h.set(Motion::Zoom, 2.0); // its flush would be at 1050
+    h.at(1000);
+    let ops = h.ops();
+    let write = ops.iter().position(|o| matches!(o, Op::SetAxes(_))).expect("flushed");
+    let save = ops.iter().position(|o| *o == Op::Save).expect("saved");
+    assert!(write < save, "{ops:?}");
+}
+
+#[test]
+fn a_refused_save_reports_an_error_and_no_saved() {
+    let mut h = Harness::with(|w| w.refuse_save = true);
+    h.set(Motion::Twist, 2.5);
+    h.send(Command::Commit);
+    h.drain();
+    h.at(1100);
+    let out = h.drain();
+    assert_eq!(saved(&out), 0);
+    assert!(out.iter().any(|m| matches!(m, Message::Error { .. })), "{out:?}");
+    assert!(!h.ops().contains(&Op::Restore));
+}
+
+#[test]
+fn reset_sets_speeds_to_one_and_saves_without_cfg_reset() {
+    let mut h = Harness::new();
+    h.set(Motion::Twist, 2.5); // pending: cancelled by reset
+    h.send(Command::Commit); // pending save: cancelled too
+    h.ops();
+    h.drain();
+    h.send(Command::Reset);
+    assert_eq!(
+        h.ops(),
+        vec![
+            Op::SetOverall(1.0),
+            Op::SetAxes([1.0001; 6]),
+            Op::Save,
+            Op::Restore,
+            Op::Read,
+        ]
+    );
+    let out = h.drain();
+    assert!(matches!(out[0], Message::State(_)), "{out:?}");
+    assert_eq!(out[1], Message::Saved);
+    assert_eq!(out.len(), 2);
+    h.at(2000);
+    let later = h.ops();
+    assert!(set_axes(&later).is_empty() && saves(&later) == 0, "{later:?}");
+}
+
+#[test]
+fn reset_leaves_onshape_alone() {
+    let mut h = Harness::new();
+    h.ops();
+    h.send(Command::Reset);
+    assert!(!h.ops().iter().any(|o| matches!(o, Op::Post(_))));
+}

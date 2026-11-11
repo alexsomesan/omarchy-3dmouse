@@ -1,0 +1,40 @@
+{
+  "bar.ok": "SpaceMouse",
+  "bar.notRunning": "SpaceMouse — spacenavd isn't running",
+  "bar.notInstalled": "SpaceMouse — spacenavd isn't installed",
+  "bar.noDevice": "SpaceMouse — no 3D mouse connected",
+
+  "panel.title": "SpaceMouse",
+  "panel.saved": "Saved",
+  "panel.value": "×%1",
+  "panel.overall": "Overall speed",
+  "panel.rotate": "Rotate",
+  "panel.move": "Move",
+  "panel.reset": "Reset to defaults",
+
+  "motion.twist": "Twist",
+  "motion.tiltFB": "Tilt forward/back",
+  "motion.tiltLR": "Tilt left/right",
+  "motion.panLR": "Pan left/right",
+  "motion.panUD": "Pan up/down",
+  "motion.zoom": "Zoom",
+
+  "status.starting": "Starting…",
+  "status.failing": "SpaceMouse helper keeps failing — see the shell log.",
+  "status.incompatible": "SpaceMouse helper is incompatible; reinstall",
+  "status.notInstalled": "spacenavd isn't installed, so your 3D mouse can't be tuned.",
+  "status.install": "Install spacenavd",
+  "status.notRunning": "spacenavd isn't running.",
+  "status.start": "Start spacenavd",
+  "status.noDevice": "No 3D mouse connected — changes apply when one is plugged in.",
+
+  "onshape.section": "Onshape calibration",
+  "onshape.label": "Onshape",
+  "onshape.stopped": "Onshape bridge isn't running",
+  "onshape.lastValue": "Last value ×%1",
+  "onshape.certError": "Onshape bridge certificate problem",
+  "onshape.absent": "Onshape support isn't set up",
+  "onshape.tooltip": "Onshape support isn't set up. Click for a prompt you can give an AI agent to set it up.",
+  "onshape.copy": "Copy",
+  "onshape.copied": "Copied"
+}

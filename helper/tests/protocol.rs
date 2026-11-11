@@ -8,13 +8,25 @@ fn parses_every_command_in_the_spec() {
     assert_eq!(parse_command(r#"{"op":"get"}"#), Ok(Command::Get));
     assert_eq!(
         parse_command(r#"{"op":"set","motion":"twist","value":3.0}"#),
-        Ok(Command::Set { motion: Motion::Twist, value: 3.0 })
+        Ok(Command::Set {
+            motion: Motion::Twist,
+            value: 3.0
+        })
     );
     assert_eq!(parse_command(r#"{"op":"commit"}"#), Ok(Command::Commit));
     assert_eq!(parse_command(r#"{"op":"reset"}"#), Ok(Command::Reset));
-    assert_eq!(parse_command(r#"{"op":"watch","on":true}"#), Ok(Command::Watch { on: true }));
-    assert_eq!(parse_command(r#"{"op":"watch","on":false}"#), Ok(Command::Watch { on: false }));
-    assert_eq!(parse_command(r#"{"op":"ping","id":17}"#), Ok(Command::Ping { id: 17 }));
+    assert_eq!(
+        parse_command(r#"{"op":"watch","on":true}"#),
+        Ok(Command::Watch { on: true })
+    );
+    assert_eq!(
+        parse_command(r#"{"op":"watch","on":false}"#),
+        Ok(Command::Watch { on: false })
+    );
+    assert_eq!(
+        parse_command(r#"{"op":"ping","id":17}"#),
+        Ok(Command::Ping { id: 17 })
+    );
 }
 
 #[test]
@@ -31,23 +43,27 @@ fn every_motion_name_in_the_vocabulary_is_accepted() {
     ];
     for (name, motion) in names {
         let line = format!(r#"{{"op":"set","motion":"{name}","value":1.5}}"#);
-        assert_eq!(parse_command(&line), Ok(Command::Set { motion, value: 1.5 }), "{name}");
+        assert_eq!(
+            parse_command(&line),
+            Ok(Command::Set { motion, value: 1.5 }),
+            "{name}"
+        );
     }
 }
 
 #[test]
 fn rejects_bad_input_with_a_short_message() {
     let bad = [
-        r#"{"op":"fly"}"#,                                  // unknown op
-        r#"{"op":"set","motion":"roll","value":1}"#,        // unknown motion
-        r#"{"op":"set","motion":"twist","value":"fast"}"#,  // non-number
-        r#"{"op":"set","motion":"twist","value":1e999}"#,   // non-finite
-        r#"{"op":"set","motion":"twist"}"#,                 // missing value
-        r#"{"op":"watch"}"#,                                // missing flag
-        r#"[1,2]"#,                                         // not an object
-        r#""get""#,                                         // not an object
-        r#"{"op":"get""#,                                   // not JSON
-        "",                                                 // empty
+        r#"{"op":"fly"}"#,                                 // unknown op
+        r#"{"op":"set","motion":"roll","value":1}"#,       // unknown motion
+        r#"{"op":"set","motion":"twist","value":"fast"}"#, // non-number
+        r#"{"op":"set","motion":"twist","value":1e999}"#,  // non-finite
+        r#"{"op":"set","motion":"twist"}"#,                // missing value
+        r#"{"op":"watch"}"#,                               // missing flag
+        r#"[1,2]"#,                                        // not an object
+        r#""get""#,                                        // not an object
+        r#"{"op":"get""#,                                  // not JSON
+        "",                                                // empty
     ];
     for line in bad {
         let err = parse_command(line).expect_err(line);
@@ -98,7 +114,10 @@ fn spec_state() -> State {
             pan_ud: 0.45,
             zoom: 1.0,
         }),
-        onshape: Onshape { bridge: BridgeStatus::Ok, value: Some(0.1) },
+        onshape: Onshape {
+            bridge: BridgeStatus::Ok,
+            value: Some(0.1),
+        },
     }
 }
 
@@ -120,7 +139,10 @@ fn absent_parts_of_the_state_are_null() {
         device: None,
         swap_yz: false,
         values: None,
-        onshape: Onshape { bridge: BridgeStatus::CertError, value: None },
+        onshape: Onshape {
+            bridge: BridgeStatus::CertError,
+            value: None,
+        },
     };
     let v = as_json(&Message::State(state));
     assert_eq!(v["daemon"], "notInstalled");
@@ -135,7 +157,10 @@ fn absent_parts_of_the_state_are_null() {
         s.daemon = status;
         assert_eq!(as_json(&Message::State(s))["daemon"], name);
     }
-    for (status, name) in [(BridgeStatus::Stopped, "stopped"), (BridgeStatus::Absent, "absent")] {
+    for (status, name) in [
+        (BridgeStatus::Stopped, "stopped"),
+        (BridgeStatus::Absent, "absent"),
+    ] {
         let mut s = spec_state();
         s.onshape.bridge = status;
         assert_eq!(as_json(&Message::State(s))["onshape"]["bridge"], name);
@@ -145,7 +170,10 @@ fn absent_parts_of_the_state_are_null() {
 #[test]
 fn small_messages_match_the_spec() {
     assert_eq!(as_json(&Message::Saved), json!({"type":"saved"}));
-    assert_eq!(as_json(&Message::Pong { id: 17 }), json!({"type":"pong","id":17}));
+    assert_eq!(
+        as_json(&Message::Pong { id: 17 }),
+        json!({"type":"pong","id":17})
+    );
     assert_eq!(
         as_json(&Message::error("spacenavd refused the save")),
         json!({"type":"error","message":"spacenavd refused the save"})

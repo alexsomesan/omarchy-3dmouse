@@ -16,7 +16,11 @@ pub fn slot(motion: Motion, swap_yz: bool) -> Option<usize> {
         Motion::TiltLR => 5,
         Motion::Overall | Motion::Onshape => return None,
     };
-    Some(if swap_yz { [0, 2, 1, 3, 5, 4][unswapped] } else { unswapped })
+    Some(if swap_yz {
+        [0, 2, 1, 3, 5, 4][unswapped]
+    } else {
+        unswapped
+    })
 }
 
 /// Names spacenavd's global and per-axis speeds by motion.

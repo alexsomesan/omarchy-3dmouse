@@ -21,7 +21,8 @@ use crate::engine::Bridge;
 use crate::protocol::{BridgeStatus, Onshape};
 
 /// Where the bridge listens; its certificate is issued for this IP.
-pub const BRIDGE_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 51, 68, 120)), 8181);
+pub const BRIDGE_ADDR: SocketAddr =
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 51, 68, 120)), 8181);
 const PATH: &str = "/spnav/sensitivity";
 const ORIGIN: &str = "https://cad.onshape.com";
 const TIMEOUT: Duration = Duration::from_secs(1);
@@ -46,13 +47,23 @@ enum Failure {
 }
 
 impl HttpsBridge {
-    pub fn new(addr: SocketAddr, dirs: Vec<PathBuf>, unit_loaded: Box<dyn FnMut() -> bool>) -> Self {
-        HttpsBridge { addr, dirs, unit_loaded }
+    pub fn new(
+        addr: SocketAddr,
+        dirs: Vec<PathBuf>,
+        unit_loaded: Box<dyn FnMut() -> bool>,
+    ) -> Self {
+        HttpsBridge {
+            addr,
+            dirs,
+            unit_loaded,
+        }
     }
 
     /// The user's bridge: XDG dirs and the systemd user unit.
     pub fn system() -> Self {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
         let xdg = |var: &str, default: &str| {
             std::env::var_os(var)
                 .map(PathBuf::from)
@@ -60,7 +71,10 @@ impl HttpsBridge {
                 .unwrap_or_else(|| home.join(default))
                 .join("spnav-onshape-bridge")
         };
-        let dirs = vec![xdg("XDG_STATE_HOME", ".local/state"), xdg("XDG_DATA_HOME", ".local/share")];
+        let dirs = vec![
+            xdg("XDG_STATE_HOME", ".local/state"),
+            xdg("XDG_DATA_HOME", ".local/share"),
+        ];
         HttpsBridge::new(BRIDGE_ADDR, dirs, Box::new(unit_loaded))
     }
 
@@ -70,7 +84,12 @@ impl HttpsBridge {
 
     /// An agent whose only trusted root is the bridge's own CA.
     fn agent(&self) -> Result<Agent, Failure> {
-        let Some(ca) = self.dirs.iter().map(|d| d.join("ca.crt.pem")).find(|p| p.exists()) else {
+        let Some(ca) = self
+            .dirs
+            .iter()
+            .map(|d| d.join("ca.crt.pem"))
+            .find(|p| p.exists())
+        else {
             return Err(self.no_ca("no ca.crt.pem in the bridge's state dirs"));
         };
         let pem = std::fs::read(&ca).map_err(|e| self.no_ca(&format!("{}: {e}", ca.display())))?;
@@ -128,7 +147,9 @@ impl HttpsBridge {
             .read_to_string()
             .map_err(classify)?;
         if status != 200 {
-            return Err(Failure::Unreachable(format!("bridge answered HTTP {status}")));
+            return Err(Failure::Unreachable(format!(
+                "bridge answered HTTP {status}"
+            )));
         }
         parse_value(&body).ok_or_else(|| Failure::Unreachable("bridge sent no sensitivity".into()))
     }
@@ -138,14 +159,23 @@ impl HttpsBridge {
         match failure {
             Failure::Cert(why) => {
                 eprintln!("onshape bridge: certificate problem: {why}");
-                Onshape { bridge: BridgeStatus::CertError, value: None }
+                Onshape {
+                    bridge: BridgeStatus::CertError,
+                    value: None,
+                }
             }
             Failure::Unreachable(why) => {
                 if (self.unit_loaded)() {
                     eprintln!("onshape bridge: unit installed but not answering: {why}");
-                    Onshape { bridge: BridgeStatus::Stopped, value: self.saved_value() }
+                    Onshape {
+                        bridge: BridgeStatus::Stopped,
+                        value: self.saved_value(),
+                    }
                 } else {
-                    Onshape { bridge: BridgeStatus::Absent, value: None }
+                    Onshape {
+                        bridge: BridgeStatus::Absent,
+                        value: None,
+                    }
                 }
             }
         }
@@ -153,7 +183,11 @@ impl HttpsBridge {
 
     /// The last value the bridge saved, read only; never written here.
     fn saved_value(&self) -> Option<f64> {
-        let path = self.dirs.iter().map(|d| d.join("sensitivity.conf")).find(|p| p.exists())?;
+        let path = self
+            .dirs
+            .iter()
+            .map(|d| d.join("sensitivity.conf"))
+            .find(|p| p.exists())?;
         parse_conf(&path)
     }
 }
@@ -161,14 +195,20 @@ impl HttpsBridge {
 impl Bridge for HttpsBridge {
     fn read(&mut self) -> Onshape {
         match self.request(None) {
-            Ok(value) => Onshape { bridge: BridgeStatus::Ok, value: Some(value) },
+            Ok(value) => Onshape {
+                bridge: BridgeStatus::Ok,
+                value: Some(value),
+            },
             Err(failure) => self.status_after(failure),
         }
     }
 
     fn write(&mut self, value: f64) -> Onshape {
         match self.request(Some(value)) {
-            Ok(value) => Onshape { bridge: BridgeStatus::Ok, value: Some(value) },
+            Ok(value) => Onshape {
+                bridge: BridgeStatus::Ok,
+                value: Some(value),
+            },
             Err(failure) => self.status_after(failure),
         }
     }
@@ -182,13 +222,19 @@ fn classify(err: ureq::Error) -> Failure {
         ureq::Error::Io(e) => e.kind() == ErrorKind::InvalidData,
         _ => false,
     };
-    if tls { Failure::Cert(err.to_string()) } else { Failure::Unreachable(err.to_string()) }
+    if tls {
+        Failure::Cert(err.to_string())
+    } else {
+        Failure::Unreachable(err.to_string())
+    }
 }
 
 /// `{"sensitivity": N}` with N finite and within what the bridge accepts.
 fn parse_value(body: &str) -> Option<f64> {
     let v: Value = serde_json::from_str(body).ok()?;
-    v.get("sensitivity")?.as_f64().filter(|n| n.is_finite() && (0.01..=10.0).contains(n))
+    v.get("sensitivity")?
+        .as_f64()
+        .filter(|n| n.is_finite() && (0.01..=10.0).contains(n))
 }
 
 /// `sensitivity.conf` holds one `%g` number; validated like the bridge does.
@@ -206,8 +252,14 @@ fn unit_loaded() -> bool {
         .output();
     let Ok(output) = output else { return false };
     let text = String::from_utf8_lossy(&output.stdout);
-    let load = text.lines().find_map(|l| l.strip_prefix("LoadState=")).unwrap_or("not-found");
-    let active = text.lines().find_map(|l| l.strip_prefix("ActiveState=")).unwrap_or("?");
+    let load = text
+        .lines()
+        .find_map(|l| l.strip_prefix("LoadState="))
+        .unwrap_or("not-found");
+    let active = text
+        .lines()
+        .find_map(|l| l.strip_prefix("ActiveState="))
+        .unwrap_or("?");
     eprintln!("onshape bridge: unit LoadState={load} ActiveState={active}");
     load != "not-found"
 }

@@ -43,10 +43,15 @@ impl Served {
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { return };
-                tx.send(serde_json::from_str(&line).expect("stdout is only JSON lines")).ok();
+                tx.send(serde_json::from_str(&line).expect("stdout is only JSON lines"))
+                    .ok();
             }
         });
-        Served { child, stdin, lines }
+        Served {
+            child,
+            stdin,
+            lines,
+        }
     }
 
     fn send(&mut self, line: &str) {
@@ -57,7 +62,9 @@ impl Served {
     }
 
     fn next(&self) -> Value {
-        self.lines.recv_timeout(Duration::from_secs(5)).expect("a message within 5 s")
+        self.lines
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a message within 5 s")
     }
 
     /// The next message of a given type, skipping others.
@@ -109,7 +116,10 @@ fn stdin_eof_flushes_saves_and_exits() {
     s.stdin = None; // EOF
     assert!(s.exits_within(Duration::from_secs(2)).success());
     let reqs = fake.requests();
-    let write = reqs.iter().rposition(|r| *r == SCFG_SENS_AXIS).expect("flushed");
+    let write = reqs
+        .iter()
+        .rposition(|r| *r == SCFG_SENS_AXIS)
+        .expect("flushed");
     let save = reqs.iter().position(|r| *r == CFG_SAVE).expect("saved");
     assert!(write < save && reqs[save + 1] == CFG_RESTORE, "{reqs:x?}");
     assert_eq!(fake.with(|s| s.config.axes[4]), 2.5);
@@ -125,7 +135,10 @@ fn sigterm_flushes_and_exits_promptly() {
     s.send(r#"{"op":"ping","id":1}"#);
     s.next_of("pong"); // the set has been read
     let pid = s.child.id();
-    Command::new("sh").args(["-c", &format!("kill -TERM {pid}")]).status().unwrap();
+    Command::new("sh")
+        .args(["-c", &format!("kill -TERM {pid}")])
+        .status()
+        .unwrap();
     assert!(s.exits_within(Duration::from_secs(2)).success());
     assert_eq!(fake.with(|s| s.config.axes[2]), 2.0);
 }
@@ -153,7 +166,10 @@ fn bad_input_gets_an_error_and_the_helper_carries_on() {
 fn run(fake_socket: &std::path::Path, args: &[&str]) -> (i32, String) {
     let home = TempDir::new("home");
     let out = command(fake_socket, &home).args(args).output().unwrap();
-    (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
+    (
+        out.status.code().unwrap(),
+        String::from_utf8(out.stdout).unwrap(),
+    )
 }
 
 #[test]
@@ -182,16 +198,31 @@ fn cli_reset_saves_without_cfg_reset() {
     let (code, _) = run(fake.socket(), &["reset"]);
     assert_eq!(code, 0);
     let reqs = fake.requests();
-    assert!(reqs.contains(&CFG_SAVE) && !reqs.contains(&0x4000), "{reqs:x?}");
+    assert!(
+        reqs.contains(&CFG_SAVE) && !reqs.contains(&0x4000),
+        "{reqs:x?}"
+    );
 }
 
 #[test]
 fn cli_exit_codes() {
     let fake = FakeSpacenavd::start();
     assert_eq!(run(fake.socket(), &[]).0, 1, "no command");
-    assert_eq!(run(fake.socket(), &["set", "roll", "1"]).0, 1, "unknown motion");
-    assert_eq!(run(fake.socket(), &["set", "twist", "fast"]).0, 1, "not a number");
-    assert_eq!(run(fake.socket(), &["set", "onshape", "0.5"]).0, 3, "bridge absent");
+    assert_eq!(
+        run(fake.socket(), &["set", "roll", "1"]).0,
+        1,
+        "unknown motion"
+    );
+    assert_eq!(
+        run(fake.socket(), &["set", "twist", "fast"]).0,
+        1,
+        "not a number"
+    );
+    assert_eq!(
+        run(fake.socket(), &["set", "onshape", "0.5"]).0,
+        3,
+        "bridge absent"
+    );
     let (code, out) = run(fake.socket(), &["--version"]);
     assert_eq!((code, out.trim()), (0, "omarchy-3dmouse 0.1.0"));
     fake.stop();

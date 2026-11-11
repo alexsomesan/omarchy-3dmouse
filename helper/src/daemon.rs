@@ -23,7 +23,11 @@ impl SpnavDaemon {
     /// `socket` is where spacenavd listens; `spacenavd_installed` tells
     /// `NotRunning` from `NotInstalled` when connecting fails.
     pub fn new(socket: PathBuf, spacenavd_installed: fn() -> bool) -> SpnavDaemon {
-        SpnavDaemon { socket, spacenavd_installed, client: None }
+        SpnavDaemon {
+            socket,
+            spacenavd_installed,
+            client: None,
+        }
     }
 
     /// The system's spacenavd: `$SPNAV_SOCKET`, a `socket =` line in
@@ -33,11 +37,17 @@ impl SpnavDaemon {
     }
 
     fn client(&mut self) -> Result<&mut Client, DaemonError> {
-        self.client.as_mut().ok_or_else(|| DaemonError::Lost("not connected".into()))
+        self.client
+            .as_mut()
+            .ok_or_else(|| DaemonError::Lost("not connected".into()))
     }
 
     fn not_connected(&self) -> DaemonStatus {
-        if (self.spacenavd_installed)() { DaemonStatus::NotRunning } else { DaemonStatus::NotInstalled }
+        if (self.spacenavd_installed)() {
+            DaemonStatus::NotRunning
+        } else {
+            DaemonStatus::NotInstalled
+        }
     }
 }
 
@@ -46,8 +56,9 @@ pub fn spacenavd_on_system() -> bool {
     if Path::new("/usr/bin/spacenavd").is_file() {
         return true;
     }
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("spacenavd").is_file()))
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|dir| dir.join("spacenavd").is_file())
+    })
 }
 
 fn lost_or_refused(err: Error) -> DaemonError {
@@ -63,12 +74,18 @@ impl Daemon for SpnavDaemon {
         let mut client = match Client::connect_at(&self.socket) {
             Ok(client) => client,
             Err(Error::Io(err))
-                if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) =>
+                if matches!(
+                    err.kind(),
+                    ErrorKind::NotFound | ErrorKind::ConnectionRefused
+                ) =>
             {
                 return Err(self.not_connected());
             }
             Err(err) => {
-                eprintln!("spacenavd: connecting to {} failed: {err}", self.socket.display());
+                eprintln!(
+                    "spacenavd: connecting to {} failed: {err}",
+                    self.socket.display()
+                );
                 return Err(DaemonStatus::NotRunning);
             }
         };
@@ -96,7 +113,11 @@ impl Daemon for SpnavDaemon {
         let overall = config.sensitivity().map_err(lost_or_refused)?;
         let axes = config.axis_sensitivity().map_err(lost_or_refused)?;
         let swap_yz = config.swap_yz().map_err(lost_or_refused)?;
-        Ok(Snapshot { overall, axes, swap_yz })
+        Ok(Snapshot {
+            overall,
+            axes,
+            swap_yz,
+        })
     }
 
     fn device_name(&mut self) -> Result<Option<String>, DaemonError> {
@@ -105,11 +126,17 @@ impl Daemon for SpnavDaemon {
     }
 
     fn set_overall(&mut self, value: f32) -> Result<(), DaemonError> {
-        self.client()?.config().set_sensitivity(value).map_err(lost_or_refused)
+        self.client()?
+            .config()
+            .set_sensitivity(value)
+            .map_err(lost_or_refused)
     }
 
     fn set_axes(&mut self, axes: [f32; 6]) -> Result<(), DaemonError> {
-        self.client()?.config().set_axis_sensitivity(axes).map_err(lost_or_refused)
+        self.client()?
+            .config()
+            .set_axis_sensitivity(axes)
+            .map_err(lost_or_refused)
     }
 
     fn save(&mut self) -> Result<(), DaemonError> {

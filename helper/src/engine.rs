@@ -101,7 +101,10 @@ pub trait Bridge {
 
 /// The connection to spacenavd, as the engine sees it.
 enum Link {
-    Up { snapshot: Snapshot, device: Option<String> },
+    Up {
+        snapshot: Snapshot,
+        device: Option<String>,
+    },
     Down(DaemonStatus),
 }
 
@@ -141,7 +144,10 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
             clock,
             link: Link::Down(DaemonStatus::NotRunning),
             last_read: now,
-            onshape: Onshape { bridge: crate::protocol::BridgeStatus::Absent, value: None },
+            onshape: Onshape {
+                bridge: crate::protocol::BridgeStatus::Absent,
+                value: None,
+            },
             pending_overall: None,
             pending_axes: Vec::new(),
             flush_at: None,
@@ -213,7 +219,9 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
             self.poll_at,
             self.reconnect_at,
         ]
-            .into_iter().flatten().min()
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn watch(&mut self, on: bool) {
@@ -299,11 +307,16 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
     /// When the pending Onshape value may be POSTed.
     fn post_at(&self) -> Option<Instant> {
         self.pending_onshape?;
-        Some(self.last_post.map_or_else(|| self.clock.now(), |t| t + POST_GAP))
+        Some(
+            self.last_post
+                .map_or_else(|| self.clock.now(), |t| t + POST_GAP),
+        )
     }
 
     fn post_onshape(&mut self) {
-        let Some(value) = self.pending_onshape.take() else { return };
+        let Some(value) = self.pending_onshape.take() else {
+            return;
+        };
         self.last_post = Some(self.clock.now());
         self.onshape = self.bridge.write(value);
         self.onshape_dirty = true;
@@ -334,7 +347,9 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
             self.daemon.set_overall(v as f32)?;
         }
         if !axes.is_empty() {
-            let Link::Up { snapshot, .. } = &self.link else { unreachable!() };
+            let Link::Up { snapshot, .. } = &self.link else {
+                unreachable!()
+            };
             let mut all = snapshot.axes;
             for (motion, v) in axes {
                 let slot = mapping::slot(*motion, snapshot.swap_yz).expect("axis motion");
@@ -363,7 +378,11 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
         }
         self.save_at = None;
         self.flush();
-        let result = if self.daemon_dirty && self.is_up() { Some(self.save_daemon()) } else { None };
+        let result = if self.daemon_dirty && self.is_up() {
+            Some(self.save_daemon())
+        } else {
+            None
+        };
         let ok = result.as_ref().is_none_or(Result::is_ok);
         if ok && (result.is_some() || self.onshape_dirty) {
             self.onshape_dirty = false;
@@ -490,14 +509,27 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
     fn state(&self) -> State {
         let (daemon, device, swap_yz, values) = match &self.link {
             Link::Down(status) => (*status, None, false, None),
-            Link::Up { snapshot: s, device } => (
-                if device.is_some() { DaemonStatus::Ok } else { DaemonStatus::NoDevice },
+            Link::Up {
+                snapshot: s,
+                device,
+            } => (
+                if device.is_some() {
+                    DaemonStatus::Ok
+                } else {
+                    DaemonStatus::NoDevice
+                },
                 device.clone(),
                 s.swap_yz,
                 Some(mapping::values(s.overall, s.axes, s.swap_yz)),
             ),
         };
-        State { daemon, device, swap_yz, values, onshape: self.onshape }
+        State {
+            daemon,
+            device,
+            swap_yz,
+            values,
+            onshape: self.onshape,
+        }
     }
 
     fn send_state(&mut self) {

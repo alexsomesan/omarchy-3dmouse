@@ -5,9 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use omarchy_3dmouse::engine::{
-    Bridge, Clock, Daemon, DaemonError, DaemonEvent, Engine, Snapshot,
-};
+use omarchy_3dmouse::engine::{Bridge, Clock, Daemon, DaemonError, DaemonEvent, Engine, Snapshot};
 use omarchy_3dmouse::protocol::{
     BridgeStatus, Command, DaemonStatus, Message, Motion, Onshape, State,
 };
@@ -58,7 +56,10 @@ impl World {
             device: Some("3Dconnexion SpaceNavigator".into()),
             refuse_save: false,
             events: Vec::new(),
-            onshape: Onshape { bridge: BridgeStatus::Ok, value: Some(0.1) },
+            onshape: Onshape {
+                bridge: BridgeStatus::Ok,
+                value: Some(0.1),
+            },
             post_times: Vec::new(),
             now: None,
             ops: Vec::new(),
@@ -97,7 +98,11 @@ impl Daemon for FakeDaemon {
     fn read(&mut self) -> Result<Snapshot, DaemonError> {
         let mut w = self.live()?;
         w.ops.push(Op::Read);
-        Ok(Snapshot { overall: w.overall, axes: w.axes, swap_yz: w.swap_yz })
+        Ok(Snapshot {
+            overall: w.overall,
+            axes: w.axes,
+            swap_yz: w.swap_yz,
+        })
     }
     fn device_name(&mut self) -> Result<Option<String>, DaemonError> {
         let mut w = self.live()?;
@@ -186,7 +191,13 @@ impl Harness {
             FakeBridge(world.clone()),
             clock.clone(),
         );
-        let mut h = Harness { world, clock, t0, engine, out: Vec::new() };
+        let mut h = Harness {
+            world,
+            clock,
+            t0,
+            engine,
+            out: Vec::new(),
+        };
         h.engine.start();
         h.collect();
         h
@@ -238,7 +249,13 @@ impl Harness {
 
     fn states(msgs: &[Message]) -> Vec<State> {
         msgs.iter()
-            .filter_map(|m| if let Message::State(s) = m { Some(s.clone()) } else { None })
+            .filter_map(|m| {
+                if let Message::State(s) = m {
+                    Some(s.clone())
+                } else {
+                    None
+                }
+            })
             .collect()
     }
 }
@@ -253,14 +270,28 @@ fn count(ops: &[Op], pred: impl Fn(&Op) -> bool) -> usize {
 fn starts_with_hello_then_a_full_state() {
     let mut h = Harness::new();
     let out = h.drain();
-    assert!(matches!(out[0], Message::Hello { protocol: 1, .. }), "{out:?}");
-    let Message::State(state) = &out[1] else { panic!("{out:?}") };
+    assert!(
+        matches!(out[0], Message::Hello { protocol: 1, .. }),
+        "{out:?}"
+    );
+    let Message::State(state) = &out[1] else {
+        panic!("{out:?}")
+    };
     assert_eq!(state.daemon, DaemonStatus::Ok);
     assert_eq!(state.device.as_deref(), Some("3Dconnexion SpaceNavigator"));
     assert!(!state.swap_yz);
     let v = state.values.unwrap();
-    assert_eq!((v.twist, v.pan_lr, v.zoom, v.overall), (3.0, 0.45, 1.0, 1.0));
-    assert_eq!(state.onshape, Onshape { bridge: BridgeStatus::Ok, value: Some(0.1) });
+    assert_eq!(
+        (v.twist, v.pan_lr, v.zoom, v.overall),
+        (3.0, 0.45, 1.0, 1.0)
+    );
+    assert_eq!(
+        state.onshape,
+        Onshape {
+            bridge: BridgeStatus::Ok,
+            value: Some(0.1)
+        }
+    );
     assert_eq!(out.len(), 2);
 }
 
@@ -275,7 +306,10 @@ fn reports_why_spacenavd_is_unavailable() {
         w.running = false;
         w.installed = false;
     });
-    assert_eq!(Harness::states(&h.drain())[0].daemon, DaemonStatus::NotInstalled);
+    assert_eq!(
+        Harness::states(&h.drain())[0].daemon,
+        DaemonStatus::NotInstalled
+    );
 }
 
 #[test]
@@ -290,7 +324,15 @@ fn without_a_device_values_are_still_reported() {
 // ---- write coalescing, clamping, nudge (spec §4.3, §4.4) ----
 
 fn set_axes(ops: &[Op]) -> Vec<[f32; 6]> {
-    ops.iter().filter_map(|o| if let Op::SetAxes(a) = o { Some(*a) } else { None }).collect()
+    ops.iter()
+        .filter_map(|o| {
+            if let Op::SetAxes(a) = o {
+                Some(*a)
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 #[test]
@@ -305,7 +347,11 @@ fn a_drag_of_30_sets_in_500_ms_costs_at_most_6_axis_writes() {
     h.at(800);
     let ops = h.ops();
     let writes = set_axes(&ops);
-    assert!((1..=6).contains(&writes.len()), "{} writes: {ops:?}", writes.len());
+    assert!(
+        (1..=6).contains(&writes.len()),
+        "{} writes: {ops:?}",
+        writes.len()
+    );
     assert_eq!(writes.last().unwrap()[4], 2.5, "twist is RY (slot 4)");
     assert_eq!(count(&ops, |o| matches!(o, Op::SetOverall(_))), 0);
     // Each flush is read back and reported.
@@ -343,10 +389,16 @@ fn per_axis_values_of_exactly_one_are_sent_as_1_0001() {
     h.set(Motion::Twist, 2.0);
     h.at(200);
     // zoom (TZ, slot 2) is 1.0 in spacenavd already: it is nudged too.
-    assert_eq!(set_axes(&h.ops()), vec![[0.45, 0.45, 1.0001, 1.33, 2.0, 1.33]]);
+    assert_eq!(
+        set_axes(&h.ops()),
+        vec![[0.45, 0.45, 1.0001, 1.33, 2.0, 1.33]]
+    );
     h.set(Motion::PanLR, 1.0);
     h.at(400);
-    assert_eq!(set_axes(&h.ops()), vec![[1.0001, 0.45, 1.0001, 1.33, 2.0, 1.33]]);
+    assert_eq!(
+        set_axes(&h.ops()),
+        vec![[1.0001, 0.45, 1.0001, 1.33, 2.0, 1.33]]
+    );
 }
 
 #[test]
@@ -397,7 +449,11 @@ fn commit_saves_once_a_second_later_then_reports_saved() {
     h.at(1000);
     let ops = h.ops();
     let save = ops.iter().position(|o| *o == Op::Save).expect("saved");
-    assert_eq!(ops[save + 1], Op::Restore, "CFG_RESTORE right after CFG_SAVE: {ops:?}");
+    assert_eq!(
+        ops[save + 1],
+        Op::Restore,
+        "CFG_RESTORE right after CFG_SAVE: {ops:?}"
+    );
     assert_eq!(saves(&ops), 1);
     let out = h.drain();
     assert_eq!(saved(&out), 1);
@@ -428,7 +484,10 @@ fn a_save_flushes_pending_writes_first() {
     h.set(Motion::Zoom, 2.0); // its flush would be at 1050
     h.at(1000);
     let ops = h.ops();
-    let write = ops.iter().position(|o| matches!(o, Op::SetAxes(_))).expect("flushed");
+    let write = ops
+        .iter()
+        .position(|o| matches!(o, Op::SetAxes(_)))
+        .expect("flushed");
     let save = ops.iter().position(|o| *o == Op::Save).expect("saved");
     assert!(write < save, "{ops:?}");
 }
@@ -442,7 +501,10 @@ fn a_refused_save_reports_an_error_and_no_saved() {
     h.at(1100);
     let out = h.drain();
     assert_eq!(saved(&out), 0);
-    assert!(out.iter().any(|m| matches!(m, Message::Error { .. })), "{out:?}");
+    assert!(
+        out.iter().any(|m| matches!(m, Message::Error { .. })),
+        "{out:?}"
+    );
     assert!(!h.ops().contains(&Op::Restore));
 }
 
@@ -470,7 +532,10 @@ fn reset_sets_speeds_to_one_and_saves_without_cfg_reset() {
     assert_eq!(out.len(), 2);
     h.at(2000);
     let later = h.ops();
-    assert!(set_axes(&later).is_empty() && saves(&later) == 0, "{later:?}");
+    assert!(
+        set_axes(&later).is_empty() && saves(&later) == 0,
+        "{later:?}"
+    );
 }
 
 #[test]
@@ -682,7 +747,9 @@ fn an_uninstalled_spacenavd_is_reported_on_the_next_retry() {
 // ---- Onshape calibration (spec §4.3, §4.5) ----
 
 fn posts(ops: &[Op]) -> Vec<f64> {
-    ops.iter().filter_map(|o| if let Op::Post(v) = o { Some(*v) } else { None }).collect()
+    ops.iter()
+        .filter_map(|o| if let Op::Post(v) = o { Some(*v) } else { None })
+        .collect()
 }
 
 #[test]

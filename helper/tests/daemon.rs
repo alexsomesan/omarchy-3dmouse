@@ -31,7 +31,11 @@ fn handshakes_v1_then_masks_events_to_dev_and_cfg_and_names_itself() {
     let _d = connected(&fake);
     fake.wait_for(|s| !s.name.is_empty());
     fake.with(|s| {
-        assert_eq!(s.handshake, vec![[0x01, 0x55, 0xaa, 0x7f]], "int32 0x7faa5501, LE");
+        assert_eq!(
+            s.handshake,
+            vec![[0x01, 0x55, 0xaa, 0x7f]],
+            "int32 0x7faa5501, LE"
+        );
         assert_eq!(s.evmask, Some(0x0c), "DEV|CFG only: no motion or buttons");
         assert_eq!(String::from_utf8_lossy(&s.name), "omarchy-3dmouse");
     });
@@ -44,7 +48,11 @@ fn frames_are_32_byte_little_endian_with_the_tag_and_f32_bits() {
     fake.with(|s| s.frames.clear());
     d.set_axes([0.45, 0.45, 1.0001, 1.33, 2.5, 1.33]).unwrap();
     let frame = fake.with(|s| s.frames[0]);
-    assert_eq!(&frame[0..4], &[0x02, 0x30, 0xaa, 0x7f], "0x7faa0000 | SCFG_SENS_AXIS");
+    assert_eq!(
+        &frame[0..4],
+        &[0x02, 0x30, 0xaa, 0x7f],
+        "0x7faa0000 | SCFG_SENS_AXIS"
+    );
     assert_eq!(&frame[4..8], &0.45f32.to_bits().to_le_bytes());
     let w = words(&frame);
     let sent: Vec<f32> = w[1..7].iter().map(|x| f32::from_bits(*x as u32)).collect();
@@ -65,7 +73,11 @@ fn reads_speeds_and_swap_yz() {
     fake.with(|s| s.frames.clear());
     assert_eq!(
         d.read().unwrap(),
-        Snapshot { overall: 1.0, axes: [0.45, 0.45, 1.0, 1.33, 3.0, 1.33], swap_yz: true }
+        Snapshot {
+            overall: 1.0,
+            axes: [0.45, 0.45, 1.0, 1.33, 3.0, 1.33],
+            swap_yz: true
+        }
     );
     assert_eq!(fake.requests(), vec![0x3001, 0x3003, 0x3011]);
 }
@@ -94,8 +106,12 @@ fn events_between_a_request_and_its_reply_are_kept() {
     let fake = FakeSpacenavd::start();
     let mut d = connected(&fake);
     fake.with(|s| {
-        s.config.events_before.push((0x3001, [4, 0x3001, 0, 0, 0, 0, 0, 0])); // CFG
-        s.config.events_before.push((0x3003, [3, 0, 7, 0x206, 0x046d, 0xc626, 0, 0])); // DEV add
+        s.config
+            .events_before
+            .push((0x3001, [4, 0x3001, 0, 0, 0, 0, 0, 0])); // CFG
+        s.config
+            .events_before
+            .push((0x3003, [3, 0, 7, 0x206, 0x046d, 0xc626, 0, 0])); // DEV add
     });
     assert_eq!(d.read().unwrap().overall, 1.0);
     let events = d.events().unwrap();
@@ -131,9 +147,17 @@ fn status_when_connecting_fails() {
     let dir = TempDir::new("nosock");
     let missing = dir.0.join("spnav.sock");
     let mut d = SpnavDaemon::new(missing.clone(), installed);
-    assert_eq!(d.connect(), Err(DaemonStatus::NotRunning), "ENOENT, binary present");
+    assert_eq!(
+        d.connect(),
+        Err(DaemonStatus::NotRunning),
+        "ENOENT, binary present"
+    );
     let mut d = SpnavDaemon::new(missing.clone(), not_installed);
-    assert_eq!(d.connect(), Err(DaemonStatus::NotInstalled), "ENOENT, no binary");
+    assert_eq!(
+        d.connect(),
+        Err(DaemonStatus::NotInstalled),
+        "ENOENT, no binary"
+    );
 
     // A stale socket after a crash: ECONNREFUSED.
     drop(std::os::unix::net::UnixListener::bind(&missing).unwrap());

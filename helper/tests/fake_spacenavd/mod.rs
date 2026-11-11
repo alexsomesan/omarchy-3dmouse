@@ -109,7 +109,11 @@ impl FakeSpacenavd {
             name: Vec::new(),
             clients: Vec::new(),
         }));
-        let fake = FakeSpacenavd { path, shared, _dir: dir };
+        let fake = FakeSpacenavd {
+            path,
+            shared,
+            _dir: dir,
+        };
         fake.listen();
         fake
     }
@@ -123,7 +127,11 @@ impl FakeSpacenavd {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { return };
                 let shared = shared.clone();
-                shared.lock().unwrap().clients.push(stream.try_clone().unwrap());
+                shared
+                    .lock()
+                    .unwrap()
+                    .clients
+                    .push(stream.try_clone().unwrap());
                 thread::spawn(move || serve(stream, shared));
             }
         });
@@ -214,7 +222,10 @@ fn serve(mut stream: UnixStream, shared: Arc<Mutex<Shared>>) {
     shared.lock().unwrap().handshake.push(hs);
     let offer = i32::from_le_bytes(hs);
     let version = (offer & 0xff).min(1);
-    if stream.write_all(&((offer & !0xff) | version).to_le_bytes()).is_err() {
+    if stream
+        .write_all(&((offer & !0xff) | version).to_le_bytes())
+        .is_err()
+    {
         return;
     }
     loop {
@@ -227,7 +238,13 @@ fn serve(mut stream: UnixStream, shared: Arc<Mutex<Shared>>) {
         let mut s = shared.lock().unwrap();
         s.frames.push(frame);
         let mut out: Vec<[i32; 8]> = Vec::new();
-        let before: Vec<_> = s.config.events_before.iter().filter(|(i, _)| *i == id).map(|(_, e)| *e).collect();
+        let before: Vec<_> = s
+            .config
+            .events_before
+            .iter()
+            .filter(|(i, _)| *i == id)
+            .map(|(_, e)| *e)
+            .collect();
         s.config.events_before.retain(|(i, _)| *i != id);
         out.extend(before);
         let mut reply = w;
@@ -246,7 +263,11 @@ fn serve(mut stream: UnixStream, shared: Arc<Mutex<Shared>>) {
             SET_EVMASK => out.push(reply),
             DEV_NAME | DEV_PATH => match &c.device {
                 Some(name) => {
-                    let text = if id == DEV_NAME { name.clone() } else { "/dev/input/event7".into() };
+                    let text = if id == DEV_NAME {
+                        name.clone()
+                    } else {
+                        "/dev/input/event7".into()
+                    };
                     out.extend(string_reply(id, &text));
                 }
                 None => {

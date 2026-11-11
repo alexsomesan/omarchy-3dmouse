@@ -77,7 +77,10 @@ pub fn parse_command(line: &str) -> Result<Command, String> {
     let Value::Object(obj) = value else {
         return Err("command is not a JSON object".into());
     };
-    let op = obj.get("op").and_then(Value::as_str).ok_or("command has no \"op\" string")?;
+    let op = obj
+        .get("op")
+        .and_then(Value::as_str)
+        .ok_or("command has no \"op\" string")?;
     match op {
         "get" => Ok(Command::Get),
         "commit" => Ok(Command::Commit),
@@ -87,17 +90,23 @@ pub fn parse_command(line: &str) -> Result<Command, String> {
                 .get("motion")
                 .and_then(Value::as_str)
                 .ok_or("set: missing \"motion\" string")?;
-            let motion =
-                Motion::from_name(name).ok_or_else(|| short(format!("set: unknown motion {name:?}")))?;
+            let motion = Motion::from_name(name)
+                .ok_or_else(|| short(format!("set: unknown motion {name:?}")))?;
             let value = number(&obj, "value")?;
             Ok(Command::Set { motion, value })
         }
         "watch" => {
-            let on = obj.get("on").and_then(Value::as_bool).ok_or("watch: missing \"on\" boolean")?;
+            let on = obj
+                .get("on")
+                .and_then(Value::as_bool)
+                .ok_or("watch: missing \"on\" boolean")?;
             Ok(Command::Watch { on })
         }
         "ping" => {
-            let id = obj.get("id").and_then(Value::as_u64).ok_or("ping: missing integer \"id\"")?;
+            let id = obj
+                .get("id")
+                .and_then(Value::as_u64)
+                .ok_or("ping: missing integer \"id\"")?;
             Ok(Command::Ping { id })
         }
         other => Err(short(format!("unknown op {other:?}"))),
@@ -151,11 +160,19 @@ pub fn clamp(motion: Motion, value: f64) -> f64 {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Message {
-    Hello { protocol: u32, version: String, ranges: Ranges },
+    Hello {
+        protocol: u32,
+        version: String,
+        ranges: Ranges,
+    },
     State(State),
     Saved,
-    Error { message: String },
-    Pong { id: u64 },
+    Error {
+        message: String,
+    },
+    Pong {
+        id: u64,
+    },
 }
 
 impl Message {
@@ -163,12 +180,18 @@ impl Message {
         Message::Hello {
             protocol: PROTOCOL,
             version: env!("CARGO_PKG_VERSION").to_string(),
-            ranges: Ranges { overall: OVERALL_RANGE, motion: MOTION_RANGE, onshape: ONSHAPE_RANGE },
+            ranges: Ranges {
+                overall: OVERALL_RANGE,
+                motion: MOTION_RANGE,
+                onshape: ONSHAPE_RANGE,
+            },
         }
     }
 
     pub fn error(message: &str) -> Message {
-        Message::Error { message: short(message.to_string()) }
+        Message::Error {
+            message: short(message.to_string()),
+        }
     }
 
     /// The message as one JSON line, without the newline.

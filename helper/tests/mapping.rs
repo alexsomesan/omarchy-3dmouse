@@ -38,8 +38,15 @@ fn values_name_this_machines_tuning() {
     let axes = [0.45, 0.45, 1.0, 1.33, 3.0, 1.33];
     assert_eq!(
         values(1.0, axes, false),
-        Values { overall: 1.0, twist: 3.0, tilt_fb: 1.33, tilt_lr: 1.33,
-                 pan_lr: 0.45, pan_ud: 0.45, zoom: 1.0 }
+        Values {
+            overall: 1.0,
+            twist: 3.0,
+            tilt_fb: 1.33,
+            tilt_lr: 1.33,
+            pan_lr: 0.45,
+            pan_ud: 0.45,
+            zoom: 1.0
+        }
     );
     // Same slots read with swap-yz on: TY/TZ and RY/RZ change meaning.
     let v = values(1.0, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6], true);

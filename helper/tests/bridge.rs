@@ -25,7 +25,11 @@ fn dirs() -> Dirs {
     let tmp = TempDir::new("bridge");
     let state = tmp.0.join("state/spnav-onshape-bridge");
     let data = tmp.0.join("data/spnav-onshape-bridge");
-    Dirs { state, data, _tmp: tmp }
+    Dirs {
+        state,
+        data,
+        _tmp: tmp,
+    }
 }
 
 fn client(addr: SocketAddr, d: &Dirs, unit_loaded: bool) -> HttpsBridge {
@@ -46,10 +50,19 @@ fn reads_the_calibration_sending_onshapes_origin() {
     ca.install(&d.state);
     let fake = FakeBridge::start(&ca, Leaf::default());
     let mut b = client(fake.addr, &d, true);
-    assert_eq!(b.read(), Onshape { bridge: BridgeStatus::Ok, value: Some(0.1) });
+    assert_eq!(
+        b.read(),
+        Onshape {
+            bridge: BridgeStatus::Ok,
+            value: Some(0.1)
+        }
+    );
     let reqs = fake.requests();
     assert_eq!(reqs.len(), 1);
-    assert_eq!((reqs[0].method.as_str(), reqs[0].path.as_str()), ("GET", "/spnav/sensitivity"));
+    assert_eq!(
+        (reqs[0].method.as_str(), reqs[0].path.as_str()),
+        ("GET", "/spnav/sensitivity")
+    );
     assert_eq!(reqs[0].header("origin"), ["https://cad.onshape.com"]);
 }
 
@@ -60,7 +73,13 @@ fn writes_the_calibration_as_json() {
     ca.install(&d.state);
     let fake = FakeBridge::start(&ca, Leaf::default());
     let mut b = client(fake.addr, &d, true);
-    assert_eq!(b.write(0.75), Onshape { bridge: BridgeStatus::Ok, value: Some(0.75) });
+    assert_eq!(
+        b.write(0.75),
+        Onshape {
+            bridge: BridgeStatus::Ok,
+            value: Some(0.75)
+        }
+    );
     let req = &fake.requests()[0];
     assert_eq!(req.method, "POST");
     assert_eq!(req.header("origin"), ["https://cad.onshape.com"]);
@@ -83,20 +102,50 @@ fn a_loaded_unit_that_doesnt_answer_is_stopped_with_the_saved_value() {
     TestCa::new("bridge CA").install(&d.state);
     std::fs::write(d.state.join("sensitivity.conf"), "0.25\n").unwrap();
     let mut b = client(closed_port(), &d, true);
-    assert_eq!(b.read(), Onshape { bridge: BridgeStatus::Stopped, value: Some(0.25) });
+    assert_eq!(
+        b.read(),
+        Onshape {
+            bridge: BridgeStatus::Stopped,
+            value: Some(0.25)
+        }
+    );
 
     std::fs::write(d.state.join("sensitivity.conf"), "lots\n").unwrap();
-    assert_eq!(b.read(), Onshape { bridge: BridgeStatus::Stopped, value: None });
+    assert_eq!(
+        b.read(),
+        Onshape {
+            bridge: BridgeStatus::Stopped,
+            value: None
+        }
+    );
     std::fs::remove_file(d.state.join("sensitivity.conf")).unwrap();
-    assert_eq!(b.read(), Onshape { bridge: BridgeStatus::Stopped, value: None });
+    assert_eq!(
+        b.read(),
+        Onshape {
+            bridge: BridgeStatus::Stopped,
+            value: None
+        }
+    );
 }
 
 #[test]
 fn no_unit_and_no_answer_is_absent() {
     let d = dirs(); // no CA, no state dir: a machine without the bridge
     let mut b = client(closed_port(), &d, false);
-    assert_eq!(b.read(), Onshape { bridge: BridgeStatus::Absent, value: None });
-    assert_eq!(b.write(0.5), Onshape { bridge: BridgeStatus::Absent, value: None });
+    assert_eq!(
+        b.read(),
+        Onshape {
+            bridge: BridgeStatus::Absent,
+            value: None
+        }
+    );
+    assert_eq!(
+        b.write(0.5),
+        Onshape {
+            bridge: BridgeStatus::Absent,
+            value: None
+        }
+    );
 }
 
 #[test]
@@ -105,8 +154,17 @@ fn a_certificate_from_another_ca_is_a_cert_error() {
     TestCa::new("someone else").install(&d.state);
     let fake = FakeBridge::start(&TestCa::new("bridge CA"), Leaf::default());
     let mut b = client(fake.addr, &d, true);
-    assert_eq!(b.read(), Onshape { bridge: BridgeStatus::CertError, value: None });
-    assert!(fake.requests().is_empty(), "nothing sent over an untrusted connection");
+    assert_eq!(
+        b.read(),
+        Onshape {
+            bridge: BridgeStatus::CertError,
+            value: None
+        }
+    );
+    assert!(
+        fake.requests().is_empty(),
+        "nothing sent over an untrusted connection"
+    );
 }
 
 #[test]
@@ -114,8 +172,17 @@ fn an_expired_certificate_is_a_cert_error() {
     let ca = TestCa::new("bridge CA");
     let d = dirs();
     ca.install(&d.state);
-    let fake = FakeBridge::start(&ca, Leaf { expired: true, ..Leaf::default() });
-    assert_eq!(client(fake.addr, &d, true).read().bridge, BridgeStatus::CertError);
+    let fake = FakeBridge::start(
+        &ca,
+        Leaf {
+            expired: true,
+            ..Leaf::default()
+        },
+    );
+    assert_eq!(
+        client(fake.addr, &d, true).read().bridge,
+        BridgeStatus::CertError
+    );
 }
 
 #[test]
@@ -124,8 +191,17 @@ fn a_certificate_for_another_ip_is_rejected() {
     let d = dirs();
     ca.install(&d.state);
     let other = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
-    let fake = FakeBridge::start(&ca, Leaf { ip: other, expired: false });
-    assert_eq!(client(fake.addr, &d, true).read().bridge, BridgeStatus::CertError);
+    let fake = FakeBridge::start(
+        &ca,
+        Leaf {
+            ip: other,
+            expired: false,
+        },
+    );
+    assert_eq!(
+        client(fake.addr, &d, true).read().bridge,
+        BridgeStatus::CertError
+    );
     assert!(fake.requests().is_empty());
 }
 
@@ -133,7 +209,10 @@ fn a_certificate_for_another_ip_is_rejected() {
 fn a_missing_ca_with_a_bridge_answering_is_a_cert_error() {
     let d = dirs(); // no ca.crt.pem anywhere
     let fake = FakeBridge::start(&TestCa::new("bridge CA"), Leaf::default());
-    assert_eq!(client(fake.addr, &d, true).read().bridge, BridgeStatus::CertError);
+    assert_eq!(
+        client(fake.addr, &d, true).read().bridge,
+        BridgeStatus::CertError
+    );
 }
 
 #[test]
@@ -142,5 +221,8 @@ fn an_unreadable_ca_file_is_a_cert_error() {
     std::fs::create_dir_all(&d.state).unwrap();
     std::fs::write(d.state.join("ca.crt.pem"), "not a certificate").unwrap();
     let fake = FakeBridge::start(&TestCa::new("bridge CA"), Leaf::default());
-    assert_eq!(client(fake.addr, &d, true).read().bridge, BridgeStatus::CertError);
+    assert_eq!(
+        client(fake.addr, &d, true).read().bridge,
+        BridgeStatus::CertError
+    );
 }

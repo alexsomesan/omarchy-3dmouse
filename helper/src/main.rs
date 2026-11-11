@@ -36,7 +36,9 @@ fn main() -> ExitCode {
         ["serve"] => serve(),
         ["get"] => one_shot(None),
         ["set", motion, value] => {
-            let Some(motion) = Motion::from_name(motion) else { return usage() };
+            let Some(motion) = Motion::from_name(motion) else {
+                return usage();
+            };
             let Some(value) = value.parse::<f64>().ok().filter(|v| v.is_finite()) else {
                 return usage();
             };
@@ -87,7 +89,9 @@ fn serve() -> ExitCode {
     while running && !stop.load(Ordering::Relaxed) {
         let wait = engine
             .next_deadline()
-            .map_or(MAX_WAIT, |due| due.saturating_duration_since(Instant::now()))
+            .map_or(MAX_WAIT, |due| {
+                due.saturating_duration_since(Instant::now())
+            })
             .min(MAX_WAIT);
         let mut errors = Vec::new();
         match rx.recv_timeout(wait) {
@@ -118,17 +122,32 @@ fn one_shot(cmd: Option<Command>) -> ExitCode {
     engine.start();
     let mut messages = engine.take_messages();
     let state = |msgs: &[Message]| {
-        msgs.iter().rev().find_map(|m| if let Message::State(s) = m { Some(s.clone()) } else { None })
+        msgs.iter().rev().find_map(|m| {
+            if let Message::State(s) = m {
+                Some(s.clone())
+            } else {
+                None
+            }
+        })
     };
     let first = state(&messages).expect("start sends a state");
-    let daemon_down = matches!(first.daemon, DaemonStatus::NotRunning | DaemonStatus::NotInstalled);
+    let daemon_down = matches!(
+        first.daemon,
+        DaemonStatus::NotRunning | DaemonStatus::NotInstalled
+    );
     let mut code = ExitCode::SUCCESS;
     match cmd {
-        Some(Command::Set { motion: Motion::Onshape, value }) => {
+        Some(Command::Set {
+            motion: Motion::Onshape,
+            value,
+        }) => {
             if first.onshape.bridge != BridgeStatus::Ok {
                 code = ExitCode::from(3);
             } else {
-                engine.handle(Command::Set { motion: Motion::Onshape, value });
+                engine.handle(Command::Set {
+                    motion: Motion::Onshape,
+                    value,
+                });
                 engine.apply_now();
             }
         }

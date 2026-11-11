@@ -53,7 +53,10 @@ pub struct Leaf {
 
 impl Default for Leaf {
     fn default() -> Leaf {
-        Leaf { ip: IpAddr::V4(BRIDGE_IP), expired: false }
+        Leaf {
+            ip: IpAddr::V4(BRIDGE_IP),
+            expired: false,
+        }
     }
 }
 
@@ -86,7 +89,9 @@ impl FakeBridge {
         let key = KeyPair::generate().unwrap();
         let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
         params.subject_alt_names = vec![SanType::IpAddress(leaf.ip)];
-        params.distinguished_name.push(DnType::CommonName, "spnav-onshape-bridge");
+        params
+            .distinguished_name
+            .push(DnType::CommonName, "spnav-onshape-bridge");
         if leaf.expired {
             params.not_before = date_time_ymd(2020, 1, 1);
             params.not_after = date_time_ymd(2021, 1, 1);
@@ -120,7 +125,11 @@ impl FakeBridge {
                 });
             }
         });
-        FakeBridge { addr, requests, value }
+        FakeBridge {
+            addr,
+            requests,
+            value,
+        }
     }
 
     pub fn requests(&self) -> Vec<Request> {
@@ -160,7 +169,12 @@ fn serve<S: Read + Write>(stream: S, reqs: Arc<Mutex<Vec<Request>>>, val: Arc<Mu
     if reader.read_exact(&mut body).is_err() {
         return;
     }
-    let req = Request { method, path, headers, body: String::from_utf8_lossy(&body).into() };
+    let req = Request {
+        method,
+        path,
+        headers,
+        body: String::from_utf8_lossy(&body).into(),
+    };
     reqs.lock().unwrap().push(req.clone());
 
     let origin_ok = req.header("origin") == ["https://cad.onshape.com"];
@@ -175,7 +189,10 @@ fn serve<S: Read + Write>(stream: S, reqs: Arc<Mutex<Vec<Request>>>, val: Arc<Mu
                 *val.lock().unwrap() = n;
             }
         }
-        ("200 OK", format!("{{\"sensitivity\": {}}}", *val.lock().unwrap()))
+        (
+            "200 OK",
+            format!("{{\"sensitivity\": {}}}", *val.lock().unwrap()),
+        )
     };
     let stream = reader.get_mut();
     let _ = write!(

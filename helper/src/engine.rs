@@ -22,6 +22,9 @@ const POLL_EVERY: Duration = Duration::from_secs(2);
 /// It costs no requests: spacenavd logs nothing for it. (Two threads and no
 /// async runtime means the main loop has to look; spec §4.1.)
 const EVENTS_EVERY: Duration = Duration::from_millis(250);
+/// Reconnect backoff while spacenavd is unreachable: 2 s, ×1.5, up to 10 s.
+const RECONNECT_FIRST: Duration = Duration::from_secs(2);
+const RECONNECT_MAX: Duration = Duration::from_secs(10);
 
 /// Where "now" comes from.
 pub trait Clock {
@@ -119,6 +122,8 @@ pub struct Engine<D: Daemon, B: Bridge, C: Clock> {
     poll_at: Option<Instant>,
     events_at: Option<Instant>,
     last_sent: Option<State>,
+    reconnect_at: Option<Instant>,
+    backoff: Duration,
     out: Vec<Message>,
 }
 
@@ -141,6 +146,8 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
             poll_at: None,
             events_at: None,
             last_sent: None,
+            reconnect_at: None,
+            backoff: RECONNECT_FIRST,
             out: Vec::new(),
         }
     }
@@ -179,11 +186,16 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
         if self.poll_at.is_some_and(|t| t <= now) {
             self.poll();
         }
+        if self.reconnect_at.is_some_and(|t| t <= now) {
+            self.reconnect_at = None;
+            self.connect();
+            self.send_state_if_changed();
+        }
     }
 
     /// When `tick` next has something to do.
     pub fn next_deadline(&self) -> Option<Instant> {
-        [self.flush_at, self.save_at, self.events_at, self.poll_at]
+        [self.flush_at, self.save_at, self.events_at, self.poll_at, self.reconnect_at]
             .into_iter().flatten().min()
     }
 
@@ -370,8 +382,7 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
             Err(DaemonError::Lost(msg)) => {
                 eprintln!("spacenavd connection lost: {msg}");
                 self.daemon.disconnect();
-                self.events_at = None;
-                self.link = Link::Down(DaemonStatus::NotRunning);
+                self.go_down(DaemonStatus::NotRunning);
                 self.send_state();
             }
         }
@@ -382,18 +393,32 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
         std::mem::take(&mut self.out)
     }
 
+    /// Connects, handshakes and reads everything; on failure, schedules the
+    /// next attempt.
     fn connect(&mut self) {
-        self.events_at = Some(self.clock.now() + EVENTS_EVERY);
-        self.link = match self.daemon.connect() {
-            Err(status) => Link::Down(status),
+        match self.daemon.connect() {
+            Err(status) => self.go_down(status),
             Ok(()) => match self.read_all() {
-                Ok(link) => link,
-                Err(_) => {
+                Ok(link) => {
+                    self.link = link;
+                    self.backoff = RECONNECT_FIRST;
+                    self.reconnect_at = None;
+                    self.events_at = Some(self.clock.now() + EVENTS_EVERY);
+                }
+                Err(err) => {
+                    eprintln!("spacenavd: first read failed: {err:?}");
                     self.daemon.disconnect();
-                    Link::Down(DaemonStatus::NotRunning)
+                    self.go_down(DaemonStatus::NotRunning);
                 }
             },
-        };
+        }
+    }
+
+    fn go_down(&mut self, status: DaemonStatus) {
+        self.link = Link::Down(status);
+        self.events_at = None;
+        self.reconnect_at = Some(self.clock.now() + self.backoff);
+        self.backoff = self.backoff.mul_f64(1.5).min(RECONNECT_MAX);
     }
 
     fn read_all(&mut self) -> Result<Link, DaemonError> {

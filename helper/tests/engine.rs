@@ -601,3 +601,73 @@ fn ping_is_answered_with_pong() {
     h.send(Command::Ping { id: 17 });
     assert_eq!(h.drain(), vec![Message::Pong { id: 17 }]);
 }
+
+// ---- reconnect (spec §4.3) ----
+
+fn connects(ops: &[Op]) -> usize {
+    count(ops, |o| *o == Op::Connect)
+}
+
+#[test]
+fn a_spacenavd_stop_shows_within_a_second() {
+    let mut h = Harness::new();
+    h.drain();
+    h.world.borrow_mut().running = false;
+    h.at(1000);
+    let s = Harness::states(&h.drain());
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!(s[0].daemon, DaemonStatus::NotRunning);
+    assert_eq!(s[0].values, None);
+}
+
+#[test]
+fn reconnects_back_off_from_2_s_by_1_5_up_to_10_s() {
+    let mut h = Harness::new();
+    h.world.borrow_mut().running = false; // lost at the 250 ms event check
+    let mut total = 0;
+    let mut connects_by = |h: &mut Harness, ms| {
+        h.at(ms);
+        total += connects(&h.ops());
+        total
+    };
+    connects_by(&mut h, 0); // start's own connect
+    let base = connects_by(&mut h, 2249);
+    assert_eq!(connects_by(&mut h, 2250) - base, 1);
+    assert_eq!(connects_by(&mut h, 5249) - base, 1);
+    assert_eq!(connects_by(&mut h, 5250) - base, 2); // +3 s
+    assert_eq!(connects_by(&mut h, 9750) - base, 3); // +4.5 s
+    assert_eq!(connects_by(&mut h, 16_500) - base, 4); // +6.75 s
+    assert_eq!(connects_by(&mut h, 26_499) - base, 4);
+    assert_eq!(connects_by(&mut h, 26_500) - base, 5); // +10 s, capped
+    assert_eq!(connects_by(&mut h, 36_500) - base, 6); // +10 s
+}
+
+#[test]
+fn a_restarted_spacenavd_is_picked_up_and_re_read() {
+    let mut h = Harness::new();
+    h.world.borrow_mut().running = false;
+    h.at(1000);
+    {
+        let mut w = h.world.borrow_mut();
+        w.running = true;
+        w.axes[4] = 2.0; // /etc/spnavrc reloaded
+    }
+    h.drain();
+    h.at(2250);
+    let s = Harness::states(&h.drain());
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].daemon, DaemonStatus::Ok);
+    assert_eq!(s[0].values.unwrap().twist, 2.0);
+}
+
+#[test]
+fn an_uninstalled_spacenavd_is_reported_on_the_next_retry() {
+    let mut h = Harness::with(|w| w.running = false);
+    h.drain();
+    h.world.borrow_mut().installed = false;
+    h.at(2000);
+    let s = Harness::states(&h.drain());
+    assert_eq!(s.last().unwrap().daemon, DaemonStatus::NotInstalled);
+    h.at(20_000);
+    assert!(Harness::states(&h.drain()).is_empty(), "no news, no state");
+}

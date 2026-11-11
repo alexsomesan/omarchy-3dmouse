@@ -25,6 +25,8 @@ const EVENTS_EVERY: Duration = Duration::from_millis(250);
 /// Reconnect backoff while spacenavd is unreachable: 2 s, ×1.5, up to 10 s.
 const RECONNECT_FIRST: Duration = Duration::from_secs(2);
 const RECONNECT_MAX: Duration = Duration::from_secs(10);
+/// Onshape POSTs are at least this far apart (spec §4.3, like the overlay).
+const POST_GAP: Duration = Duration::from_millis(120);
 
 /// Where "now" comes from.
 pub trait Clock {
@@ -124,6 +126,10 @@ pub struct Engine<D: Daemon, B: Bridge, C: Clock> {
     last_sent: Option<State>,
     reconnect_at: Option<Instant>,
     backoff: Duration,
+    pending_onshape: Option<f64>,
+    last_post: Option<Instant>,
+    /// Onshape was POSTed since the last `saved` (the bridge saves itself).
+    onshape_dirty: bool,
     out: Vec<Message>,
 }
 
@@ -148,6 +154,9 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
             last_sent: None,
             reconnect_at: None,
             backoff: RECONNECT_FIRST,
+            pending_onshape: None,
+            last_post: None,
+            onshape_dirty: false,
             out: Vec::new(),
         }
     }
@@ -177,6 +186,9 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
         if self.flush_at.is_some_and(|t| t <= now) {
             self.flush();
         }
+        if self.post_at().is_some_and(|t| t <= now) {
+            self.post_onshape();
+        }
         if self.save_at.is_some_and(|t| t <= now) {
             self.save();
         }
@@ -195,7 +207,14 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
 
     /// When `tick` next has something to do.
     pub fn next_deadline(&self) -> Option<Instant> {
-        [self.flush_at, self.save_at, self.events_at, self.poll_at, self.reconnect_at]
+        [
+            self.flush_at,
+            self.post_at(),
+            self.save_at,
+            self.events_at,
+            self.poll_at,
+            self.reconnect_at,
+        ]
             .into_iter().flatten().min()
     }
 
@@ -227,7 +246,7 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
     /// and skipped while a write or save is pending so sliders don't jump.
     fn poll(&mut self) {
         self.poll_at = Some(self.clock.now() + POLL_EVERY);
-        if self.flush_at.is_some() || self.save_at.is_some() {
+        if self.flush_at.is_some() || self.save_at.is_some() || self.pending_onshape.is_some() {
             return;
         }
         if self.is_up() {
@@ -262,7 +281,13 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
     fn set(&mut self, motion: Motion, value: f64) {
         let value = protocol::clamp(motion, value);
         match motion {
-            Motion::Onshape => {}
+            Motion::Onshape => {
+                self.pending_onshape = Some(value);
+                if self.post_at().is_some_and(|t| t <= self.clock.now()) {
+                    self.post_onshape();
+                }
+                return;
+            }
             Motion::Overall => self.pending_overall = Some(value),
             _ => {
                 self.pending_axes.retain(|(m, _)| *m != motion);
@@ -272,6 +297,20 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
         if self.flush_at.is_none() {
             self.flush_at = Some(self.clock.now() + FLUSH_DELAY);
         }
+    }
+
+    /// When the pending Onshape value may be POSTed.
+    fn post_at(&self) -> Option<Instant> {
+        self.pending_onshape?;
+        Some(self.last_post.map_or_else(|| self.clock.now(), |t| t + POST_GAP))
+    }
+
+    fn post_onshape(&mut self) {
+        let Some(value) = self.pending_onshape.take() else { return };
+        self.last_post = Some(self.clock.now());
+        self.onshape = self.bridge.write(value);
+        self.onshape_dirty = true;
+        self.send_state_if_changed();
     }
 
     /// Writes the pending table to spacenavd: at most one `SCFG_SENS` and one
@@ -320,16 +359,22 @@ impl<D: Daemon, B: Bridge, C: Clock> Engine<D, B, C> {
     /// The debounced save: pending writes first, then `CFG_SAVE` +
     /// `CFG_RESTORE`, then `saved`.
     fn save(&mut self) {
-        self.save_at = None;
-        self.flush();
-        if !self.daemon_dirty || !matches!(self.link, Link::Up { .. }) {
+        if let Some(post_at) = self.post_at() {
+            // The last Onshape value goes out first; `saved` waits for it.
+            self.save_at = Some(post_at);
             return;
         }
-        let result = self.save_daemon();
-        if result.is_ok() {
+        self.save_at = None;
+        self.flush();
+        let result = if self.daemon_dirty && self.is_up() { Some(self.save_daemon()) } else { None };
+        let ok = result.as_ref().is_none_or(Result::is_ok);
+        if ok && (result.is_some() || self.onshape_dirty) {
+            self.onshape_dirty = false;
             self.out.push(Message::Saved);
         }
-        self.after_request(result);
+        if let Some(result) = result {
+            self.after_request(result);
+        }
     }
 
     /// `CFG_SAVE`, then at once `CFG_RESTORE`, so spacenavd re-reads the file

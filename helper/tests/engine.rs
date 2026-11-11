@@ -40,6 +40,8 @@ struct World {
     events: Vec<DaemonEvent>,
     // bridge
     onshape: Onshape,
+    post_times: Vec<Instant>,
+    now: Option<Rc<Cell<Instant>>>,
     // everything both sides were asked to do, in order
     ops: Vec<Op>,
 }
@@ -57,6 +59,8 @@ impl World {
             refuse_save: false,
             events: Vec::new(),
             onshape: Onshape { bridge: BridgeStatus::Ok, value: Some(0.1) },
+            post_times: Vec::new(),
+            now: None,
             ops: Vec::new(),
         }))
     }
@@ -142,6 +146,8 @@ impl Bridge for FakeBridge {
     fn write(&mut self, value: f64) -> Onshape {
         let mut w = self.0.borrow_mut();
         w.ops.push(Op::Post(value));
+        let t = w.now.as_ref().unwrap().get();
+        w.post_times.push(t);
         if w.onshape.bridge == BridgeStatus::Ok {
             w.onshape.value = Some(value);
         }
@@ -174,6 +180,7 @@ impl Harness {
         setup(&mut world.borrow_mut());
         let t0 = Instant::now();
         let clock = ManualClock(Rc::new(Cell::new(t0)));
+        world.borrow_mut().now = Some(clock.0.clone());
         let engine = Engine::new(
             FakeDaemon(world.clone()),
             FakeBridge(world.clone()),
@@ -670,4 +677,67 @@ fn an_uninstalled_spacenavd_is_reported_on_the_next_retry() {
     assert_eq!(s.last().unwrap().daemon, DaemonStatus::NotInstalled);
     h.at(20_000);
     assert!(Harness::states(&h.drain()).is_empty(), "no news, no state");
+}
+
+// ---- Onshape calibration (spec §4.3, §4.5) ----
+
+fn posts(ops: &[Op]) -> Vec<f64> {
+    ops.iter().filter_map(|o| if let Op::Post(v) = o { Some(*v) } else { None }).collect()
+}
+
+#[test]
+fn onshape_posts_are_at_least_120_ms_apart_and_end_on_the_latest_value() {
+    let mut h = Harness::new();
+    h.ops();
+    for i in 0..40u64 {
+        h.at(i * 16);
+        h.set(Motion::Onshape, 0.1 + i as f64 * 0.01);
+    }
+    h.at(1000);
+    let ops = h.ops();
+    let sent = posts(&ops);
+    assert_eq!(*sent.last().unwrap(), 0.1 + 39.0 * 0.01, "{sent:?}");
+    assert!(sent.len() <= 7, "{} posts for a 640 ms drag", sent.len());
+    let times = h.world.borrow().post_times.clone();
+    for pair in times.windows(2) {
+        assert!(pair[1] - pair[0] >= Duration::from_millis(120), "{times:?}");
+    }
+    // spacenavd is not touched, and the panel hears the new value.
+    assert!(set_axes(&ops).is_empty() && saves(&ops) == 0, "{ops:?}");
+    let last = Harness::states(&h.drain()).pop().unwrap();
+    assert_eq!(last.onshape.value, Some(0.1 + 39.0 * 0.01));
+}
+
+#[test]
+fn the_first_onshape_value_is_posted_at_once() {
+    let mut h = Harness::new();
+    h.ops();
+    h.set(Motion::Onshape, 0.5);
+    assert_eq!(posts(&h.ops()), vec![0.5]);
+}
+
+#[test]
+fn onshape_values_are_clamped_to_0_05_through_3() {
+    let mut h = Harness::new();
+    h.ops();
+    h.set(Motion::Onshape, 9.0);
+    h.at(200);
+    h.set(Motion::Onshape, 0.0);
+    assert_eq!(posts(&h.ops()), vec![3.0, 0.05]);
+}
+
+#[test]
+fn commit_after_an_onshape_only_drag_still_says_saved() {
+    let mut h = Harness::new();
+    h.set(Motion::Onshape, 0.4);
+    h.at(50);
+    h.set(Motion::Onshape, 0.5); // pending until 120 ms
+    h.send(Command::Commit);
+    h.drain();
+    h.ops();
+    h.at(1100);
+    let ops = h.ops();
+    assert_eq!(posts(&ops), vec![0.5]);
+    assert_eq!(saves(&ops), 0, "no CFG_SAVE for Onshape: {ops:?}");
+    assert_eq!(saved(&h.drain()), 1);
 }

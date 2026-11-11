@@ -110,8 +110,12 @@ Panel {
       maximum: row.range[1]
       step: 0.01
       value: isNaN(row.held) ? row.value : row.held
-      onMoved: function(v) { if (root.service) root.service.set(row.motion, v) }
+      // PanelSlider applies `step` to the wheel only; drags arrive unsnapped,
+      // so snap to 0.01 here (2.5043 would otherwise be saved as 2.504).
+      function snap(v) { return Math.round(v * 100) / 100 }
+      onMoved: function(v) { if (root.service) root.service.set(row.motion, snap(v)) }
       onReleased: function(v) {
+        v = snap(v)
         row.held = v
         if (!root.service) return
         root.service.set(row.motion, v)

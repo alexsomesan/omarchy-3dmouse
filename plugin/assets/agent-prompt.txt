@@ -1,0 +1,25 @@
+Set up my 3D mouse for Onshape in Google Chrome on this Omarchy (Arch Linux) machine,
+using spnav-onshape-bridge: https://github.com/Pace17881/spnav-onshape-bridge
+
+spacenavd is already installed and running. Work through these steps:
+
+1. Read the project's README.md and packaging/arch/PKGBUILD before running anything,
+   and tell me if anything looks unsafe.
+2. Install it: if `spnav-onshape-bridge` is on the AUR, run
+   `omarchy pkg aur add spnav-onshape-bridge`. Otherwise run `omarchy pkg add libspnav`,
+   then build the package from packaging/arch/PKGBUILD at the latest release tag with
+   makepkg (it runs the tests) and install it with pacman -U.
+3. Start it for my user: `systemctl --user enable --now spnav-onshape-bridge`.
+4. Make Chrome trust its local certificate:
+   `/usr/share/spnav-onshape-bridge/nss-trust-install.sh`.
+5. Check it works: `spnav-onshape-bridge --doctor` must pass, and
+   https://127.51.68.120:8181/3dconnexion/nlproxy must answer using the bridge's own CA
+   (~/.local/state/spnav-onshape-bridge/ca.crt.pem) with the header
+   Origin: https://cad.onshape.com.
+6. Then tell me to fully quit and restart Chrome, open an Onshape document, and click
+   Allow if Chrome asks about local network access. Only if the 3D mouse still does
+   nothing, have me load /usr/share/spnav-onshape-bridge/browser-extension as an
+   unpacked extension (chrome://extensions → Developer mode → Load unpacked).
+
+Ask me before every sudo command. Don't change spacenavd's settings. When you're done,
+list every change you made and how to undo each one.

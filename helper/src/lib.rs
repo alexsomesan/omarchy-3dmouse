@@ -8,3 +8,4 @@ pub mod daemon;
 pub mod engine;
 pub mod mapping;
 pub mod protocol;
+pub mod stdin;

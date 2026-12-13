@@ -21,6 +21,9 @@ It has two parts:
 
 ## Requirements
 
+Full, step-by-step setup instructions, for people and AI agents alike, are in
+[docs/SETUP.md](docs/SETUP.md).
+
 - Omarchy with its shell (Quickshell).
 - [spacenavd](https://github.com/FreeSpacenav/spacenavd), installed and
   running. The panel offers to install or start it, in a visible terminal.
